@@ -694,6 +694,8 @@
     .dias-verde { color:#1a7a52; background:#e4f5ed; }
     .dias-ambar { color:#c98a00; background:#fdf4dd; }
     .dias-rojo  { color:#c0392b; background:#fbeae8; }
+    .dias-pago  { color:#2f8f4e; background:#e9f8ef; }  /* Pendiente de pago: color fijo */
+    .liq-dias { display:inline-flex; align-items:center; gap:4px; font-size:10.5px; font-weight:700; color:#2f8f4e; background:#e9f8ef; padding:2px 8px; border-radius:20px; align-self:flex-start; }
 
     .modal-footer { display: flex; justify-content: flex-end; gap: 11px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border); }
 
@@ -1179,7 +1181,7 @@
               <option value="">Todos</option>
               <option>Pendiente denuncio</option><option>Espera de informe final</option>
               <option>Pendiente antecedentes</option><option>Pendiente firma</option>
-              <option>Pendiente PPTO</option><option>Pagado</option><option>Rechazado</option>
+              <option>Pendiente PPTO</option><option>Pendiente de pago</option><option>Pagado</option><option>Rechazado</option>
             </select>
           </div>
           <div class="filter-group">
@@ -1628,6 +1630,11 @@
             <option value="">Sin especificar</option><option value="Si">Sí</option><option value="No">No</option>
           </select>
         </div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <label style="font-size:10px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:#6b93a3">Fecha de liquidación</label>
+          <input type="date" id="f-fechaLiquidacion" onchange="onFechaLiquidacionChange()" style="font-size:13.5px;font-weight:600;color:#002b41;padding:9px 12px;border:1px solid rgba(0,43,65,.13);border-bottom:1.5px solid rgba(0,43,65,.2);border-radius:10px;background-color:#f6fafb;outline:none;width:100%"/>
+          <span id="liq-dias" class="liq-dias" style="display:none"></span>
+        </div>
       </div>
 
       <div style="margin-top:16px;background:#002b41;border-radius:14px;padding:16px 18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px 8px">
@@ -1686,6 +1693,10 @@ if (!SHEETS_URL || !/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(
 // entrada con la misma clave y la lista de cambios. Es lo que se muestra al
 // pasar el mouse sobre el número de versión en la esquina inferior izquierda.
 const APP_CHANGELOG = {
+  '2026-12-04-v25': [
+    'Liquidación: nueva "Fecha de liquidación"; al cargarla el caso pasa solo a "Pendiente de pago"',
+    'Nuevo estado "Pendiente de pago" (verde claro) con contador de días desde la liquidación',
+  ],
   '2026-10-07-v24': [
     'Monto indemnizado en CLP y en UF con conversión automática (UF del día)',
     'Comisión = 10% del % CR; se quitan Fondo CR y Retiro c/u',
@@ -1881,7 +1892,8 @@ const ESTADO_COLORS = {
   'Pendiente mandato y contrato':    { b:'#9b59b6', bg:'#f5ecf8' },
   'Espera de pago':                  { b:'#56c271', bg:'#e9f8ef' },
   'Pendiente agendar inspección':    { b:'#00657e', bg:'#e0f0f4' },
-  'Pendiente inspección liquidadora':{ b:'#4a5fd0', bg:'#eceefb' }
+  'Pendiente inspección liquidadora':{ b:'#4a5fd0', bg:'#eceefb' },
+  'Pendiente de pago':               { b:'#56c271', bg:'#e9f8ef' }
 };
 // ── SEMÁFORO DE ANTIGÜEDAD DE ESTADO ────────────────────────────────────────
 // Los estados "de trabajo" (PPTO, agendamiento) cambian de color con los días:
@@ -1920,7 +1932,28 @@ function diasEnEstado(c) {
   return Math.max(0, Math.floor(ms / 86400000));
 }
 
+// Días corridos desde una fecha guardada (aaaa-mm-dd, ISO o dd/mm/aaaa),
+// contados por día calendario local (no por horas). null si no se entiende.
+function diasDesdeFecha(v) {
+  const s = toDateInput(v);
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  if (isNaN(d)) return null;
+  const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+  return Math.max(0, Math.round((hoy - d) / 86400000));
+}
+const ESTADO_PENDIENTE_PAGO = 'Pendiente de pago';
+const esEstadoCerrado = e => ['pagado','rechazado'].includes(norm2(e));
+
 function semaforoEstado(c) {
+  // "Pendiente de pago": días desde la fecha de liquidación, color fijo verde claro.
+  if (norm2(c.estado) === norm2(ESTADO_PENDIENTE_PAGO)) {
+    let d = diasDesdeFecha(c.fechaLiquidacion);
+    if (d === null) d = diasEnEstado(c);
+    if (d === null) return null;
+    return { ...ESTADO_COLORS[ESTADO_PENDIENTE_PAGO], dias: d, nivel: 'pago' };
+  }
   if (!estadoConSemaforo(c.estado)) return null;
   const d = diasEnEstado(c);
   if (d === null) return null;   // sin fechaEstado todavía: se activa al cambiar el estado
@@ -1950,7 +1983,7 @@ function colorCaso(c){ return semaforoEstado(c) || estadoColor(c.estado); }
 function estadoOptionsList() {
   const base = ['Pendiente denuncio','Pendiente agendar inspección','Pendiente inspección liquidadora',
     'Espera de informe final','Pendiente antecedentes',
-    'Pendiente firma','Pendiente PPTO','Pagado','Rechazado'];
+    'Pendiente firma','Pendiente PPTO','Pendiente de pago','Pagado','Rechazado'];
   const conColor = Object.keys(ESTADO_COLORS);
   const detect = (typeof cases!=='undefined') ? cases.map(c=>c.estado).filter(Boolean) : [];
   const cloud  = (typeof ajustesExtras!=='undefined' && ajustesExtras.estado) ? ajustesExtras.estado : [];
@@ -1969,7 +2002,9 @@ function estadoSelectHTML(c) {
       onchange="cambiarEstado('${c.id}', this.value); event.stopPropagation();">${opts}</select>`;
   if (!sem) return select;
   // El semáforo va DENTRO de la misma celda, para no descuadrar la grilla
-  const txt = `${c.estado}: ${sem.dias} día${sem.dias===1?'':'s'}`;
+  const txt = sem.nivel === 'pago'
+    ? `${c.estado}: ${sem.dias} día${sem.dias===1?'':'s'} desde la liquidación`
+    : `${c.estado}: ${sem.dias} día${sem.dias===1?'':'s'}`;
   return `<span class="estado-celda">${select}
     <span class="dias-badge dias-${sem.nivel}" title="${txt}">${sem.dias}d</span></span>`;
 }
@@ -2582,6 +2617,7 @@ function buildCaseDetailInnerHtml(c, arch, idSuffix) {
                 <div><div class="detail-label">Cobertura (CAD)</div><div class="detail-value">${c.cobertura||'—'}</div></div>
                 <div><div class="detail-label">Fecha de ocurrencia</div><div class="detail-value">${c.fechaSiniestro?formatFechaSin(c.fechaSiniestro):'—'}</div></div>
                 <div><div class="detail-label">Fecha de agendamiento</div><div class="detail-value">${c.fechaAgendamiento?formatFechaHora(c.fechaAgendamiento):'—'}</div></div>
+                <div><div class="detail-label">Fecha de liquidación</div><div class="detail-value">${c.fechaLiquidacion?escapeHtml(formatFechaSin(c.fechaLiquidacion))+(diasDesdeFecha(c.fechaLiquidacion)!==null?` <span style="font-size:11px;opacity:.65">(hace ${diasDesdeFecha(c.fechaLiquidacion)} d)</span>`:''):'—'}</div></div>
                 <div><div class="detail-label">Inspector</div><div class="detail-value">${c.inspector||'—'}</div></div>
                 <div><div class="detail-label">Teléfono inspector</div><div class="detail-value">${c.telefonoInspector||'—'}</div></div>
                 <div><div class="detail-label">Liquidadora</div><div class="detail-value">${c.liquidador||'—'}</div></div>
@@ -3569,6 +3605,10 @@ function openModal(prefill) {
     if(fd) fd.value = toDateInput(prefill.fechaDenuncio);
     const fa = document.getElementById('f-fechaAgendamiento');
     if(fa) fa.value = toDateTimeInput(prefill.fechaAgendamiento);
+    const fl = document.getElementById('f-fechaLiquidacion');
+    if(fl) fl.value = toDateInput(prefill.fechaLiquidacion);
+    fechaLiqOriginal = toDateInput(prefill.fechaLiquidacion);
+    estadoAntesDeLiq = null;
     document.getElementById('f-monto').value = prefill.monto ? Math.round(prefill.monto) : '';
     const fuf = document.getElementById('f-montoUF');
     if (fuf) fuf.value = prefill.montoUF || (prefill.monto && UF_HOY.valor ? (prefill.monto / UF_HOY.valor).toFixed(2) : '');
@@ -3587,6 +3627,8 @@ function openModal(prefill) {
     document.getElementById('f-porcentaje').value='0.25';
     montoBaseActual = 'CLP';
     const fe = document.getElementById('f-estado'); if (fe) fe.value = '';
+    fechaLiqOriginal = '';
+    estadoAntesDeLiq = null;
   }
   actualizarUFModal();
   initSugerencias();
@@ -3594,6 +3636,7 @@ function openModal(prefill) {
   sugerirPlazo();
   refreshModalHeader();
   updateResumenLive();
+  renderLiqDias();
   renderModalFooterMeta(prefill);
   renderAgendaUltimo(prefill);
   // "Nuevo caso": solo Captación queda habilitada; al editar, las 5 etapas
@@ -3636,7 +3679,7 @@ function stepHasData(i) {
     case 'denuncio':     return !!(val('nrosin') || val('numeroAtencion') || val('relato') || val('fechaDenuncio'));
     case 'inspeccion':   return !!(val('fechaAgendamiento') || val('inspector') || val('correlativo'));
     case 'antecedentes': return false;
-    case 'liquidacion':  return !!(val('monto') || val('estado') === 'Pagado');
+    case 'liquidacion':  return !!(val('monto') || val('fechaLiquidacion') || val('estado') === 'Pagado');
     default: return false;
   }
 }
@@ -3801,6 +3844,42 @@ function onMontoInput(origen) {
   updateResumenLive();
 }
 
+// ── Fecha de liquidación → "Pendiente de pago" ──
+// Misma regla que el backend (updateCase): al cargar la fecha por PRIMERA vez
+// el estado pasa a "Pendiente de pago", salvo que el caso esté Pagado o
+// Rechazado. Si se borra o se corrige la fecha, el estado no se toca.
+let fechaLiqOriginal = '';     // fecha que tenía el caso al abrir el modal
+let estadoAntesDeLiq = null;   // para deshacer la vista previa si se borra en la misma edición
+function onFechaLiquidacionChange() {
+  const v = document.getElementById('f-fechaLiquidacion')?.value || '';
+  const sel = document.getElementById('f-estado');
+  if (sel && !fechaLiqOriginal) {
+    if (v && estadoAntesDeLiq === null && !esEstadoCerrado(sel.value)) {
+      if (![...sel.options].some(o => o.value === ESTADO_PENDIENTE_PAGO)) {
+        sel.add(new Option(ESTADO_PENDIENTE_PAGO, ESTADO_PENDIENTE_PAGO));
+      }
+      estadoAntesDeLiq = sel.value;
+      sel.value = ESTADO_PENDIENTE_PAGO;
+      showToast('Estado cambiado a "Pendiente de pago" — se aplica al guardar');
+    } else if (!v && estadoAntesDeLiq !== null) {
+      // Se borró la fecha antes de guardar: vuelve el estado que tenía
+      sel.value = estadoAntesDeLiq;
+      estadoAntesDeLiq = null;
+    }
+    if (typeof refreshModalHeader === 'function') refreshModalHeader();
+  }
+  renderLiqDias();
+  if (typeof renderChevrons === 'function') renderChevrons();
+}
+function renderLiqDias() {
+  const el = document.getElementById('liq-dias');
+  if (!el) return;
+  const d = diasDesdeFecha(document.getElementById('f-fechaLiquidacion')?.value || '');
+  if (d === null) { el.style.display = 'none'; return; }
+  el.innerHTML = `<i class="ti ti-clock"></i> ${d === 0 ? 'Liquidado hoy' : `Hace ${d} día${d===1?'':'s'}`}`;
+  el.style.display = 'inline-flex';
+}
+
 // ── Resumen de liquidación en vivo (Monto / Comisión) ──
 function updateResumenLive() {
   const monto = parseFloat(document.getElementById('f-monto')?.value) || 0;
@@ -3882,6 +3961,7 @@ async function saveCase(e) {
     problema:       document.getElementById('f-problema')?.value || '',
     impugnacion:    document.getElementById('f-impugnacion')?.value || '',
     fechaDenuncio:  document.getElementById('f-fechaDenuncio')?.value || '',
+    fechaLiquidacion: document.getElementById('f-fechaLiquidacion')?.value || '',
   };
   try {
     if(editingId) {
@@ -3943,7 +4023,7 @@ function syncEstadoSelects() {
     if(!sel) return;
     const cur = sel.value;
     const baseOpts = ['Pendiente denuncio','Espera de informe final','Pendiente antecedentes',
-      'Pendiente firma','Pendiente PPTO','Pagado','Rechazado',
+      'Pendiente firma','Pendiente PPTO','Pendiente de pago','Pagado','Rechazado',
       'Pendiente agendar inspección','Pendiente inspección liquidadora'];
     const detected = (typeof cases !== 'undefined') ? cases.map(c=>c.estado).filter(Boolean) : [];
     const cloud = (ajustesExtras && ajustesExtras.estado) ? ajustesExtras.estado : [];
@@ -4041,12 +4121,12 @@ function buildResumen() {
     <div class="kpi-card kpi-red"><i class="ti ti-circle-x kpi-icon"></i><div class="kpi-label">Rechazados</div><div class="kpi-value">${rechazados.length}</div><div class="kpi-sub">${resueltos?Math.round(rechazados.length/resueltos*100):0}% de los resueltos</div></div>`;
 
   // ── EMBUDO / PIPELINE DE ESTADOS ──
-  const PIPE = ['Pendiente denuncio','Pendiente antecedentes','Pendiente firma','Espera de informe final','Pendiente PPTO','Pagado','Rechazado'];
+  const PIPE = ['Pendiente denuncio','Pendiente antecedentes','Pendiente firma','Espera de informe final','Pendiente PPTO','Pendiente de pago','Pagado','Rechazado'];
   const estadosFunnel = {};
   cs.forEach(c => { const e = c.estado || '—'; estadosFunnel[e] = (estadosFunnel[e]||0)+1; });
   const ordered = [...PIPE.filter(e => estadosFunnel[e]), ...Object.keys(estadosFunnel).filter(e => !PIPE.includes(e))];
   const totalCasos = cs.length || 1;
-  const funColor = e => e==='Pagado' ? 'var(--green)' : e==='Rechazado' ? 'var(--red)' : e==='Espera de informe final' ? 'var(--teal)' : 'var(--amber)';
+  const funColor = e => e==='Pagado' ? 'var(--green)' : e==='Rechazado' ? 'var(--red)' : e==='Pendiente de pago' ? '#56c271' : e==='Espera de informe final' ? 'var(--teal)' : 'var(--amber)';
   document.getElementById('funnel-card').innerHTML = `
     <div class="chart-title"><i class="ti ti-filter-cog"></i> Pipeline de casos por estado</div>
     ${ordered.map(e => {
@@ -4088,7 +4168,7 @@ function buildResumen() {
 
   const C1 = ['#00657e','#1a7a52','#e67e22','#c0392b','#2980b9','#8e44ad'];
   const C2 = ['#002b41','#00657e','#1a7a52','#a05c00','#c0392b','#2980b9'];
-  const CEST = {'Pagado':'#1a7a52','Rechazado':'#c0392b','Espera de informe final':'#00657e','Pendiente denuncio':'#a05c00','Pendiente antecedentes':'#a05c00','Pendiente firma':'#a05c00','Pendiente PPTO':'#a05c00'};
+  const CEST = {'Pagado':'#1a7a52','Rechazado':'#c0392b','Espera de informe final':'#00657e','Pendiente denuncio':'#a05c00','Pendiente antecedentes':'#a05c00','Pendiente firma':'#a05c00','Pendiente PPTO':'#a05c00','Pendiente de pago':'#56c271'};
 
   const toggleHTML = chartToggleHTML();
 
@@ -5454,7 +5534,7 @@ function showEmailStatus(msg, type) {
 const TIPO_FIELD = { banco:'banco', responsable:'caso', comuna:'comuna', ciudad:'ciudad', estado:'estado' };
 const TAB_TIPO   = { bancos:'banco', responsables:'responsable', comunas:'comuna', ciudades:'ciudad', estados:'estado' };
 const TIPO_LABEL = { banco:'banco', responsable:'responsable', comuna:'comuna', ciudad:'ciudad', estado:'estado' };
-const BASE_ESTADOS = ['Pendiente denuncio','Pendiente agendar inspección','Pendiente inspección liquidadora','Espera de informe final','Pendiente antecedentes','Pendiente firma','Pendiente PPTO','Pagado','Rechazado'];
+const BASE_ESTADOS = ['Pendiente denuncio','Pendiente agendar inspección','Pendiente inspección liquidadora','Espera de informe final','Pendiente antecedentes','Pendiente firma','Pendiente PPTO','Pendiente de pago','Pagado','Rechazado'];
 let ajCurrentList = [];
 
 function getDetectedValues(tipo) {
