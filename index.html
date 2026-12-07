@@ -1702,6 +1702,7 @@ const APP_CHANGELOG = {
     '"Pendiente de pago" se unifica como "Espera de pago"',
     'Arreglado: casos con 20% o 10% salían en blanco en Liquidación y al guardar quedaban en 25%',
     'Liquidación muestra por separado la Asesoría CR (monto × %) y la Comisión (10% de la asesoría)',
+    'Estadísticas: asesoría total, asesoría potencial y Top 5 calculados como monto × % CR (la comisión 10% queda como dato secundario)',
   ],
   '2026-12-04-v25': [
     'Liquidación: nueva "Fecha de liquidación"; al cargarla el caso pasa solo a "Espera de pago"',
@@ -2476,7 +2477,7 @@ function loadFromSheets() {
           porcentaje: normPct(r.porcentaje),
           montoUF:    numCL(r.montoUF) || null,
           montoBase:  r.montoBase === 'UF' ? 'UF' : 'CLP',
-        })).map(r => ({ ...r, comision: calcComision(r.monto, r.porcentaje) }));
+        })).map(r => ({ ...r, comision: calcComision(r.monto, r.porcentaje), asesoria: calcAsesoria(r.monto, r.porcentaje) }));
         setSyncStatus('ok', `${cases.length} casos · sync ✓`);
         // Cache local: la próxima vez que se abra la app, se pinta al instante
         // con estos datos mientras se sincroniza en segundo plano.
@@ -4118,11 +4119,15 @@ function buildResumen() {
   const rechazados = cs.filter(c=>c.estado==='Rechazado');
   const gestion    = cs.filter(c=>c.estado!=='Pagado'&&c.estado!=='Rechazado');
   const totalMonto = pagados.reduce((a,c)=>a+(c.monto||0),0);
+  // Asesoría = monto × % CR (lo que paga el asegurado). Comisión = 10% de eso.
+  const asesoriaDe = c => c.asesoria != null ? c.asesoria : (calcAsesoria(c.monto, c.porcentaje) || 0);
+  const totalAses  = pagados.reduce((a,c)=>a+(asesoriaDe(c)||0),0);
   const totalCom   = pagados.reduce((a,c)=>a+(c.comision||0),0);
   const avgMonto   = pagados.length ? totalMonto/pagados.length : 0;
   const tasaExito  = (pagados.length+rechazados.length) ? Math.round(pagados.length/(pagados.length+rechazados.length)*100) : 0;
 
-  const gestionPot = gestion.reduce((a,c)=>a+(c.comision||0),0);
+  const gestionPot = gestion.reduce((a,c)=>a+(asesoriaDe(c)||0),0);
+  const gestionCom = gestion.reduce((a,c)=>a+(c.comision||0),0);
   const resueltos  = pagados.length + rechazados.length;
 
   // ── HERO: medidor de tasa de éxito + montos destacados ──
@@ -4147,9 +4152,9 @@ function buildResumen() {
     </div>
     <div class="hero-side">
       <div class="hero-stat"><i class="ti ti-coins hs-ico"></i><div class="hs-label">Monto total gestionado</div><div class="hs-value">${fmtCLP(totalMonto)}</div><div class="hs-sub"><strong>${pagados.length}</strong> casos pagados</div></div>
-      <div class="hero-stat"><i class="ti ti-receipt-2 hs-ico"></i><div class="hs-label">Comisión total CR</div><div class="hs-value">${fmtCLP(totalCom)}</div><div class="hs-sub">10% del % CR sobre casos pagados</div></div>
+      <div class="hero-stat"><i class="ti ti-receipt-2 hs-ico"></i><div class="hs-label">Asesoría total CR</div><div class="hs-value">${fmtCLP(totalAses)}</div><div class="hs-sub">monto × % CR · comisión 10%: <strong>${fmtCLP(totalCom)}</strong></div></div>
       <div class="hero-stat"><i class="ti ti-chart-line hs-ico"></i><div class="hs-label">Promedio por caso</div><div class="hs-value">${fmtCLP(avgMonto)}</div><div class="hs-sub">en casos pagados</div></div>
-      <div class="hero-stat"><i class="ti ti-hourglass-high hs-ico"></i><div class="hs-label">Comisión potencial en gestión</div><div class="hs-value">${fmtCLP(gestionPot)}</div><div class="hs-sub"><strong>${gestion.length}</strong> casos abiertos</div></div>
+      <div class="hero-stat"><i class="ti ti-hourglass-high hs-ico"></i><div class="hs-label">Asesoría potencial en gestión</div><div class="hs-value">${fmtCLP(gestionPot)}</div><div class="hs-sub"><strong>${gestion.length}</strong> casos abiertos · comisión 10%: <strong>${fmtCLP(gestionCom)}</strong></div></div>
     </div>`;
 
   document.getElementById('kpi-row').innerHTML = `
@@ -4246,28 +4251,30 @@ function buildResumen() {
   const montoBancoBar = Object.entries(montoBanco).sort((a,b)=>b[1]-a[1]).map(([k,v],i)=>`
     <div class="bar-row"><div class="bar-label">${k}</div><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v/maxMB*100)}%;background:${C2[i%C2.length]}"></div></div><div class="bar-val">${fmtCLP(v)}</div></div>`).join('');
 
-  const gestConMonto = gestion.filter(c=>c.comision);
-  const maxGC = Math.max(...gestConMonto.map(c=>c.comision||0),1);
+  const gestConMonto = gestion.filter(c=>asesoriaDe(c));
+  const maxGC = Math.max(...gestConMonto.map(c=>asesoriaDe(c)||0),1);
   const gestBar = gestConMonto.length
-    ? gestConMonto.sort((a,b)=>(b.comision||0)-(a.comision||0)).slice(0,6).map(c=>`
-        <div class="bar-row"><div class="bar-label">${(c.nombre||'').split(' ').slice(0,2).join(' ')}</div><div class="bar-track"><div class="bar-fill" style="width:${Math.round((c.comision||0)/maxGC*100)}%;background:var(--amber)"></div></div><div class="bar-val">${fmtCLP(c.comision)}</div></div>`).join('')
+    ? gestConMonto.sort((a,b)=>(asesoriaDe(b)||0)-(asesoriaDe(a)||0)).slice(0,6).map(c=>`
+        <div class="bar-row"><div class="bar-label">${escapeHtml((c.nombre||'').split(' ').slice(0,2).join(' '))}</div><div class="bar-track"><div class="bar-fill" style="width:${Math.round((asesoriaDe(c)||0)/maxGC*100)}%;background:var(--amber)"></div></div><div class="bar-val">${fmtCLP(asesoriaDe(c))}</div></div>`).join('')
     : '<p style="font-size:12px;color:var(--text-3);padding:8px 0">Sin casos en gestión con monto estimado.</p>';
 
   document.getElementById('tables-row').innerHTML = `
     <div class="chart-card"><div class="chart-title"><i class="ti ti-cash"></i>Monto gestionado por banco</div>${montoBancoBar||'<p style="font-size:12px;color:var(--text-3)">Sin datos aún.</p>'}</div>
-    <div class="chart-card"><div class="chart-title"><i class="ti ti-coin"></i>Comisión potencial en gestión</div>${gestBar}</div>`;
+    <div class="chart-card"><div class="chart-title"><i class="ti ti-coin"></i>Asesoría potencial en gestión</div>${gestBar}</div>`;
 
   const top5 = [...pagados].sort((a,b)=>(b.monto||0)-(a.monto||0)).slice(0,5);
   document.getElementById('top5-table').innerHTML = `
     <div class="chart-title"><i class="ti ti-trophy"></i>Top 5 casos por monto indemnizado</div>
     ${top5.length ? `<table class="data-table">
-      <thead><tr><th style="width:40px">#</th><th>Asegurado</th><th>Banco</th><th>Siniestro</th><th>Monto</th><th>Comisión CR</th></tr></thead>
+      <thead><tr><th style="width:40px">#</th><th>Asegurado</th><th>Banco</th><th>Siniestro</th><th>Monto</th><th>% CR</th><th>Asesoría CR</th><th>Comisión 10%</th></tr></thead>
       <tbody>${top5.map((c,i)=>`<tr>
         <td><span class="rank-pill">${i+1}</span></td>
-        <td style="font-weight:700;color:var(--navy)">${c.nombre}</td>
-        <td>${c.banco||'—'}</td><td>${c.siniestro||'—'}</td>
+        <td style="font-weight:700;color:var(--navy)">${escapeHtml(c.nombre||'—')}</td>
+        <td>${escapeHtml(c.banco||'—')}</td><td>${escapeHtml(c.siniestro||'—')}</td>
         <td style="color:var(--green);font-weight:700">${fmtCLP(c.monto)}</td>
-        <td style="color:var(--teal);font-weight:700">${fmtCLP(c.comision)}</td>
+        <td>${Math.round(normPct(c.porcentaje)*100)}%</td>
+        <td style="color:var(--teal);font-weight:700">${fmtCLP(asesoriaDe(c))}</td>
+        <td style="color:var(--text-3);font-weight:600">${fmtCLP(c.comision)}</td>
       </tr>`).join('')}</tbody>
     </table>` : '<p style="font-size:12px;color:var(--text-3)">Aún no hay casos pagados para mostrar.</p>'}`;
 }
