@@ -694,7 +694,7 @@
     .dias-verde { color:#1a7a52; background:#e4f5ed; }
     .dias-ambar { color:#c98a00; background:#fdf4dd; }
     .dias-rojo  { color:#c0392b; background:#fbeae8; }
-    .dias-pago  { color:#2f8f4e; background:#e9f8ef; }  /* Pendiente de pago: color fijo */
+    .dias-pago  { color:#2f8f4e; background:#e9f8ef; }  /* Espera de pago: color fijo */
     .liq-dias { display:inline-flex; align-items:center; gap:4px; font-size:10.5px; font-weight:700; color:#2f8f4e; background:#e9f8ef; padding:2px 8px; border-radius:20px; align-self:flex-start; }
 
     .modal-footer { display: flex; justify-content: flex-end; gap: 11px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border); }
@@ -1181,7 +1181,7 @@
               <option value="">Todos</option>
               <option>Pendiente denuncio</option><option>Espera de informe final</option>
               <option>Pendiente antecedentes</option><option>Pendiente firma</option>
-              <option>Pendiente PPTO</option><option>Pendiente de pago</option><option>Pagado</option><option>Rechazado</option>
+              <option>Pendiente PPTO</option><option>Espera de pago</option><option>Pagado</option><option>Rechazado</option>
             </select>
           </div>
           <div class="filter-group">
@@ -1643,8 +1643,13 @@
           <span id="resumen-monto" style="font-family:'Oswald',sans-serif;font-size:20px;font-weight:600;color:#fff7ee;font-variant-numeric:tabular-nums;line-height:1.1">—</span>
         </div>
         <div style="display:flex;flex-direction:column;gap:5px;border-left:1px solid rgba(255,247,238,.14);padding-left:14px">
-          <span style="font-size:9.5px;font-weight:800;letter-spacing:.11em;text-transform:uppercase;color:#7ba9ba">Comisión CR <span id="resumen-pct" style="color:#7fd6ab">—</span></span>
-          <span id="resumen-comision" style="font-family:'Oswald',sans-serif;font-size:20px;font-weight:600;color:#7fd6ab;font-variant-numeric:tabular-nums;line-height:1.1">—</span>
+          <span style="font-size:9.5px;font-weight:800;letter-spacing:.11em;text-transform:uppercase;color:#7ba9ba">Asesoría CR <span id="resumen-pct" style="color:#7fd6ab">—</span></span>
+          <span id="resumen-asesoria" style="font-family:'Oswald',sans-serif;font-size:20px;font-weight:600;color:#7fd6ab;font-variant-numeric:tabular-nums;line-height:1.1">—</span>
+          <span style="font-size:10px;color:#7ba9ba">lo que paga el asegurado (monto × %)</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:5px;border-left:1px solid rgba(255,247,238,.14);padding-left:14px">
+          <span style="font-size:9.5px;font-weight:800;letter-spacing:.11em;text-transform:uppercase;color:#7ba9ba">Comisión <span style="color:#fff7ee;opacity:.7">10% asesoría</span></span>
+          <span id="resumen-comision" style="font-family:'Oswald',sans-serif;font-size:20px;font-weight:600;color:#fff7ee;font-variant-numeric:tabular-nums;line-height:1.1">—</span>
         </div>
       </div>
     </section>
@@ -1693,9 +1698,14 @@ if (!SHEETS_URL || !/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(
 // entrada con la misma clave y la lista de cambios. Es lo que se muestra al
 // pasar el mouse sobre el número de versión en la esquina inferior izquierda.
 const APP_CHANGELOG = {
+  '2026-12-06-v26': [
+    '"Pendiente de pago" se unifica como "Espera de pago"',
+    'Arreglado: casos con 20% o 10% salían en blanco en Liquidación y al guardar quedaban en 25%',
+    'Liquidación muestra por separado la Asesoría CR (monto × %) y la Comisión (10% de la asesoría)',
+  ],
   '2026-12-04-v25': [
-    'Liquidación: nueva "Fecha de liquidación"; al cargarla el caso pasa solo a "Pendiente de pago"',
-    'Nuevo estado "Pendiente de pago" (verde claro) con contador de días desde la liquidación',
+    'Liquidación: nueva "Fecha de liquidación"; al cargarla el caso pasa solo a "Espera de pago"',
+    'Nuevo estado "Espera de pago" (verde claro) con contador de días desde la liquidación',
   ],
   '2026-10-07-v24': [
     'Monto indemnizado en CLP y en UF con conversión automática (UF del día)',
@@ -1809,6 +1819,29 @@ const fmtUF = n => n ? Number(n).toLocaleString('es-CL', {minimumFractionDigits:
 // backend es la constante COMISION_FACTOR de Código.gs y deben coincidir)
 const COMISION_FACTOR = 0.10;
 const calcComision = (monto, pct) => monto ? Math.round(monto * (pct || 0) * COMISION_FACTOR) : null;
+// Honorario de la asesoría que paga el asegurado = monto × % CR (sin impuestos).
+const calcAsesoria = (monto, pct) => monto ? Math.round(monto * (pct || 0)) : null;
+// % CR siempre como fracción (0.25). Acepta 0.25, "0,25", 25, "25%". Si no se
+// entiende, 0.25 (el % por defecto del contrato).
+function normPct(v) {
+  let n = numCL(v);
+  if (n > 1 && n <= 100) n = n / 100;
+  return (n > 0 && n <= 1) ? n : 0.25;
+}
+// Deja seleccionado el % en un <select>, aunque el valor venga como 0.2 y la
+// opción sea "0.20" (antes no calzaban: el select quedaba en blanco y al
+// guardar el caso se reescribía como 25%). factor = 1 para fracción, 100 para "25".
+function setPctSelect(sel, pct, factor) {
+  if (!sel) return;
+  const objetivo = normPct(pct) * factor;
+  let op = [...sel.options].find(o => Math.abs(parseFloat(o.value) - objetivo) < 1e-6);
+  if (!op) {
+    const val = factor === 100 ? String(Math.round(objetivo)) : String(objetivo);
+    op = new Option(Math.round(normPct(pct) * 100) + '%', val);
+    sel.add(op);
+  }
+  sel.value = op.value;
+}
 // UF del día (se pide al backend, que la cachea y la guarda como respaldo)
 let UF_HOY = { valor: 0, fecha: '', desactualizada: false };
 async function cargarUF() {
@@ -1892,8 +1925,7 @@ const ESTADO_COLORS = {
   'Pendiente mandato y contrato':    { b:'#9b59b6', bg:'#f5ecf8' },
   'Espera de pago':                  { b:'#56c271', bg:'#e9f8ef' },
   'Pendiente agendar inspección':    { b:'#00657e', bg:'#e0f0f4' },
-  'Pendiente inspección liquidadora':{ b:'#4a5fd0', bg:'#eceefb' },
-  'Pendiente de pago':               { b:'#56c271', bg:'#e9f8ef' }
+  'Pendiente inspección liquidadora':{ b:'#4a5fd0', bg:'#eceefb' }
 };
 // ── SEMÁFORO DE ANTIGÜEDAD DE ESTADO ────────────────────────────────────────
 // Los estados "de trabajo" (PPTO, agendamiento) cambian de color con los días:
@@ -1943,12 +1975,14 @@ function diasDesdeFecha(v) {
   const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
   return Math.max(0, Math.round((hoy - d) / 86400000));
 }
-const ESTADO_PENDIENTE_PAGO = 'Pendiente de pago';
+const ESTADO_PENDIENTE_PAGO = 'Espera de pago';
+// v25 lo llamaba "Pendiente de pago"; se muestra y se guarda como "Espera de pago".
+const unificarEstado = e => norm2(e) === 'pendiente de pago' ? ESTADO_PENDIENTE_PAGO : e;
 const esEstadoCerrado = e => ['pagado','rechazado'].includes(norm2(e));
 
 function semaforoEstado(c) {
-  // "Pendiente de pago": días desde la fecha de liquidación, color fijo verde claro.
-  if (norm2(c.estado) === norm2(ESTADO_PENDIENTE_PAGO)) {
+  // "Espera de pago": días desde la fecha de liquidación, color fijo verde claro.
+  if (norm2(unificarEstado(c.estado)) === norm2(ESTADO_PENDIENTE_PAGO)) {
     let d = diasDesdeFecha(c.fechaLiquidacion);
     if (d === null) d = diasEnEstado(c);
     if (d === null) return null;
@@ -1983,7 +2017,7 @@ function colorCaso(c){ return semaforoEstado(c) || estadoColor(c.estado); }
 function estadoOptionsList() {
   const base = ['Pendiente denuncio','Pendiente agendar inspección','Pendiente inspección liquidadora',
     'Espera de informe final','Pendiente antecedentes',
-    'Pendiente firma','Pendiente PPTO','Pendiente de pago','Pagado','Rechazado'];
+    'Pendiente firma','Pendiente PPTO','Espera de pago','Pagado','Rechazado'];
   const conColor = Object.keys(ESTADO_COLORS);
   const detect = (typeof cases!=='undefined') ? cases.map(c=>c.estado).filter(Boolean) : [];
   const cloud  = (typeof ajustesExtras!=='undefined' && ajustesExtras.estado) ? ajustesExtras.estado : [];
@@ -2437,8 +2471,9 @@ function loadFromSheets() {
         cases = json.data.map(r => ({
           ...r,
           id: String(r.id),
+          estado:     unificarEstado(r.estado),
           monto:      numCL(r.monto) || null,
-          porcentaje: numCL(r.porcentaje) || 0.25,
+          porcentaje: normPct(r.porcentaje),
           montoUF:    numCL(r.montoUF) || null,
           montoBase:  r.montoBase === 'UF' ? 'UF' : 'CLP',
         })).map(r => ({ ...r, comision: calcComision(r.monto, r.porcentaje) }));
@@ -2635,7 +2670,8 @@ function buildCaseDetailInnerHtml(c, arch, idSuffix) {
           <div class="commission-row">
             <div class="comm-item total"><div class="comm-label">Monto indemnizado</div><div class="comm-value">${fmtCLP(c.monto)}${c.montoBase==='UF'&&c.montoUF?` <span style="font-size:12px;opacity:.6">(${fmtUF(c.montoUF)})</span>`:''}</div></div>
             <div class="comm-item"><div class="comm-label">% CR</div><div class="comm-value">${Math.round((c.porcentaje||0)*100)}%</div></div>
-            <div class="comm-item"><div class="comm-label">Comisión CR</div><div class="comm-value">${fmtCLP(c.comision)}</div></div>
+            <div class="comm-item"><div class="comm-label">Asesoría CR</div><div class="comm-value">${fmtCLP(calcAsesoria(c.monto, c.porcentaje))}</div></div>
+            <div class="comm-item"><div class="comm-label">Comisión (10%)</div><div class="comm-value">${fmtCLP(c.comision)}</div></div>
           </div>`:''}
           <div class="action-row" onclick="event.stopPropagation()">
             <button class="btn btn-primary" onclick="editCase('${c.id}')"><i class="ti ti-edit"></i> Editar</button>
@@ -3613,7 +3649,7 @@ function openModal(prefill) {
     const fuf = document.getElementById('f-montoUF');
     if (fuf) fuf.value = prefill.montoUF || (prefill.monto && UF_HOY.valor ? (prefill.monto / UF_HOY.valor).toFixed(2) : '');
     montoBaseActual = prefill.montoBase === 'UF' ? 'UF' : 'CLP';
-    document.getElementById('f-porcentaje').value = prefill.porcentaje || '0.25';
+    setPctSelect(document.getElementById('f-porcentaje'), prefill.porcentaje, 1);
   } else {
     document.querySelectorAll('#modal-backdrop input:not([type=file]):not([type=checkbox]):not([type=radio]),#modal-backdrop textarea').forEach(i=>i.value='');
     // Los <select> no se limpiaban: "Nuevo caso" heredaba banco, siniestro,
@@ -3844,9 +3880,9 @@ function onMontoInput(origen) {
   updateResumenLive();
 }
 
-// ── Fecha de liquidación → "Pendiente de pago" ──
+// ── Fecha de liquidación → "Espera de pago" ──
 // Misma regla que el backend (updateCase): al cargar la fecha por PRIMERA vez
-// el estado pasa a "Pendiente de pago", salvo que el caso esté Pagado o
+// el estado pasa a "Espera de pago", salvo que el caso esté Pagado o
 // Rechazado. Si se borra o se corrige la fecha, el estado no se toca.
 let fechaLiqOriginal = '';     // fecha que tenía el caso al abrir el modal
 let estadoAntesDeLiq = null;   // para deshacer la vista previa si se borra en la misma edición
@@ -3860,7 +3896,7 @@ function onFechaLiquidacionChange() {
       }
       estadoAntesDeLiq = sel.value;
       sel.value = ESTADO_PENDIENTE_PAGO;
-      showToast('Estado cambiado a "Pendiente de pago" — se aplica al guardar');
+      showToast('Estado cambiado a "Espera de pago" — se aplica al guardar');
     } else if (!v && estadoAntesDeLiq !== null) {
       // Se borró la fecha antes de guardar: vuelve el estado que tenía
       sel.value = estadoAntesDeLiq;
@@ -3885,10 +3921,12 @@ function updateResumenLive() {
   const monto = parseFloat(document.getElementById('f-monto')?.value) || 0;
   const pct   = parseFloat(document.getElementById('f-porcentaje')?.value) || 0;
   const comision = calcComision(monto, pct) || 0;
+  const asesoria = calcAsesoria(monto, pct) || 0;
   const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
   set('resumen-monto',    monto    ? fmtCLP(monto)    : '—');
   set('resumen-pct',      pct      ? Math.round(pct * 100) + '%' : '—');
   set('resumen-comision', comision ? fmtCLP(comision) : '—');
+  set('resumen-asesoria', asesoria ? fmtCLP(asesoria) : '—');
 }
 
 // ── Texto de "última edición" en el pie del modal ──
@@ -4023,7 +4061,7 @@ function syncEstadoSelects() {
     if(!sel) return;
     const cur = sel.value;
     const baseOpts = ['Pendiente denuncio','Espera de informe final','Pendiente antecedentes',
-      'Pendiente firma','Pendiente PPTO','Pendiente de pago','Pagado','Rechazado',
+      'Pendiente firma','Pendiente PPTO','Espera de pago','Pagado','Rechazado',
       'Pendiente agendar inspección','Pendiente inspección liquidadora'];
     const detected = (typeof cases !== 'undefined') ? cases.map(c=>c.estado).filter(Boolean) : [];
     const cloud = (ajustesExtras && ajustesExtras.estado) ? ajustesExtras.estado : [];
@@ -4121,12 +4159,12 @@ function buildResumen() {
     <div class="kpi-card kpi-red"><i class="ti ti-circle-x kpi-icon"></i><div class="kpi-label">Rechazados</div><div class="kpi-value">${rechazados.length}</div><div class="kpi-sub">${resueltos?Math.round(rechazados.length/resueltos*100):0}% de los resueltos</div></div>`;
 
   // ── EMBUDO / PIPELINE DE ESTADOS ──
-  const PIPE = ['Pendiente denuncio','Pendiente antecedentes','Pendiente firma','Espera de informe final','Pendiente PPTO','Pendiente de pago','Pagado','Rechazado'];
+  const PIPE = ['Pendiente denuncio','Pendiente antecedentes','Pendiente firma','Espera de informe final','Pendiente PPTO','Espera de pago','Pagado','Rechazado'];
   const estadosFunnel = {};
   cs.forEach(c => { const e = c.estado || '—'; estadosFunnel[e] = (estadosFunnel[e]||0)+1; });
   const ordered = [...PIPE.filter(e => estadosFunnel[e]), ...Object.keys(estadosFunnel).filter(e => !PIPE.includes(e))];
   const totalCasos = cs.length || 1;
-  const funColor = e => e==='Pagado' ? 'var(--green)' : e==='Rechazado' ? 'var(--red)' : e==='Pendiente de pago' ? '#56c271' : e==='Espera de informe final' ? 'var(--teal)' : 'var(--amber)';
+  const funColor = e => e==='Pagado' ? 'var(--green)' : e==='Rechazado' ? 'var(--red)' : e==='Espera de pago' ? '#56c271' : e==='Espera de informe final' ? 'var(--teal)' : 'var(--amber)';
   document.getElementById('funnel-card').innerHTML = `
     <div class="chart-title"><i class="ti ti-filter-cog"></i> Pipeline de casos por estado</div>
     ${ordered.map(e => {
@@ -4168,7 +4206,7 @@ function buildResumen() {
 
   const C1 = ['#00657e','#1a7a52','#e67e22','#c0392b','#2980b9','#8e44ad'];
   const C2 = ['#002b41','#00657e','#1a7a52','#a05c00','#c0392b','#2980b9'];
-  const CEST = {'Pagado':'#1a7a52','Rechazado':'#c0392b','Espera de informe final':'#00657e','Pendiente denuncio':'#a05c00','Pendiente antecedentes':'#a05c00','Pendiente firma':'#a05c00','Pendiente PPTO':'#a05c00','Pendiente de pago':'#56c271'};
+  const CEST = {'Pagado':'#1a7a52','Rechazado':'#c0392b','Espera de informe final':'#00657e','Pendiente denuncio':'#a05c00','Pendiente antecedentes':'#a05c00','Pendiente firma':'#a05c00','Pendiente PPTO':'#a05c00','Espera de pago':'#56c271'};
 
   const toggleHTML = chartToggleHTML();
 
@@ -4950,6 +4988,7 @@ function showMandatoStatus(msg, type) {
           <option value="25">25%</option>
           <option value="20">20%</option>
           <option value="15">15%</option>
+          <option value="10">10%</option>
         </select>
       </div>
     </div>
@@ -4995,9 +5034,9 @@ function openContrato(id) {
   sinSel.value = sinMatch ? sinMatch.value : '';
 
   // % comisión desde el caso (porcentaje está guardado como 0.25, 0.20, 0.15)
-  const pct = Math.round((parseFloat(c.porcentaje) || 0.25) * 100);
+  const pct = Math.round(normPct(c.porcentaje) * 100);
   const pctSel = document.getElementById('ct-porcentaje');
-  pctSel.value = [25, 20, 15].includes(pct) ? String(pct) : '25';
+  setPctSelect(pctSel, pct / 100, 100);
 
   // Solo limpiar fecha, poliza y aseguradora (no se guardan en el caso)
   document.getElementById('ct-fecha').value       = fechaLargaHoy();
@@ -5534,7 +5573,7 @@ function showEmailStatus(msg, type) {
 const TIPO_FIELD = { banco:'banco', responsable:'caso', comuna:'comuna', ciudad:'ciudad', estado:'estado' };
 const TAB_TIPO   = { bancos:'banco', responsables:'responsable', comunas:'comuna', ciudades:'ciudad', estados:'estado' };
 const TIPO_LABEL = { banco:'banco', responsable:'responsable', comuna:'comuna', ciudad:'ciudad', estado:'estado' };
-const BASE_ESTADOS = ['Pendiente denuncio','Pendiente agendar inspección','Pendiente inspección liquidadora','Espera de informe final','Pendiente antecedentes','Pendiente firma','Pendiente PPTO','Pendiente de pago','Pagado','Rechazado'];
+const BASE_ESTADOS = ['Pendiente denuncio','Pendiente agendar inspección','Pendiente inspección liquidadora','Espera de informe final','Pendiente antecedentes','Pendiente firma','Pendiente PPTO','Espera de pago','Pagado','Rechazado'];
 let ajCurrentList = [];
 
 function getDetectedValues(tipo) {
