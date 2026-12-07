@@ -9,4 +9,4 @@
 // (Gestionar implementaciones → lápiz → Nueva versión → Implementar), la URL
 // NO cambia y no hace falta editar nada de esto.
 // ─────────────────────────────────────────────────────────────────────────────
-window.SHEETS_URL = 'https://script.google.com/macros/s/AKfycbyxERvHK5h5KWqKmqTN0grevElNDcrjhYCy3qNGohMVTk8JtZOuWSUNmqbTb5ZziTcYbg/exec';
+window.SHEETS_URL = 'https://script.google.com/macros/s/AKfycbyH_w0wqpH7IcPKVU9fyLM9pp6pj-Kg62fGZS5vuIphrwEcsnJr3jT7HJP8laYEF3cDug/exec';
