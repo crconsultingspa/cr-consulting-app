@@ -1652,6 +1652,10 @@
           <span id="resumen-comision" style="font-family:'Oswald',sans-serif;font-size:20px;font-weight:600;color:#fff7ee;font-variant-numeric:tabular-nums;line-height:1.1">—</span>
         </div>
       </div>
+
+      <div id="liquidacion-docs-actions" style="display:none;margin-top:18px;padding-top:16px;border-top:1px solid rgba(0,43,65,.08);gap:10px;flex-wrap:wrap">
+        <button type="button" class="btn" style="color:#1a7a52;border-color:#1a7a52" onclick="if(editingId) openFinalizacion(editingId)"><i class="ti ti-file-certificate"></i> Carta de finalización</button>
+      </div>
     </section>
 
   </form>
@@ -1698,6 +1702,10 @@ if (!SHEETS_URL || !/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(
 // entrada con la misma clave y la lista de cambios. Es lo que se muestra al
 // pasar el mouse sobre el número de versión en la esquina inferior izquierda.
 const APP_CHANGELOG = {
+  '2026-12-07-v27': [
+    'Nueva "Carta de finalización": PDF de cierre exitoso con monto en UF y CLP (UF del día de la liquidación), honorarios de asesoría, plazo y datos de transferencia',
+    'Se envía por correo con la carta adjunta desde la etapa Liquidación o la tarjeta del caso (no cambia el estado)',
+  ],
   '2026-12-06-v26': [
     '"Pendiente de pago" se unifica como "Espera de pago"',
     'Arreglado: casos con 20% o 10% salían en blanco en Liquidación y al guardar quedaban en 25%',
@@ -2679,6 +2687,7 @@ function buildCaseDetailInnerHtml(c, arch, idSuffix) {
             <button class="btn" style="color:var(--green);border-color:var(--green)" onclick="openEmail('${c.id}')"><i class="ti ti-mail"></i> Enviar correo</button>
             <button class="btn" style="color:var(--teal);border-color:var(--teal)" onclick="openMandato('${c.id}')"><i class="ti ti-file-text"></i> Mandato</button>
             <button class="btn" style="color:var(--navy);border-color:var(--navy)" onclick="openContrato('${c.id}')"><i class="ti ti-file-description"></i> Contrato</button>
+            ${(numCL(c.monto) > 0 || numCL(c.montoUF) > 0) ? `<button class="btn" style="color:#1a7a52;border-color:#1a7a52" onclick="openFinalizacion('${c.id}')" title="Carta de cierre exitoso con honorarios y datos de transferencia"><i class="ti ti-file-certificate"></i> Finalización</button>` : ''}
             <button class="btn btn-docs" onclick="openDocs('${c.id}')" ondragover="docBtnDragOver(event,this)" ondragleave="docBtnDragLeave(event,this)" ondrop="docBtnDrop(event,'${c.id}',this)" title="Ver y subir documentos (también puedes arrastrar archivos aquí)"><i class="ti ti-folder"></i> Documentos</button>
             <span class="der">
               <span class="boleta-txt">Boleta: <b>${c.boleta==='SI'?'Sí':'No'}</b></span>
@@ -3753,6 +3762,8 @@ function renderChevrons() {
   if (hint) hint.style.display = editingId ? 'none' : 'block';
   const docsActions = document.getElementById('captacion-docs-actions');
   if (docsActions) docsActions.style.display = editingId ? 'flex' : 'none';
+  const liqActions = document.getElementById('liquidacion-docs-actions');
+  if (liqActions) liqActions.style.display = editingId ? 'flex' : 'none';
 }
 
 function renderStepBody() {
@@ -4926,6 +4937,249 @@ async function generarMandato() {
 
 function showMandatoStatus(msg, type) {
   const el = document.getElementById('mandato-status');
+  el.style.display = 'block';
+  el.textContent   = msg;
+  el.style.background = type==='success' ? 'var(--green-bg)' : type==='error' ? 'var(--red-bg)' : 'var(--blue-bg)';
+  el.style.color      = type==='success' ? 'var(--green)'    : type==='error' ? 'var(--red)'    : 'var(--teal)';
+  el.style.border     = type==='success' ? '1px solid var(--green)' : type==='error' ? '1px solid var(--red)' : '1px solid var(--teal)';
+}
+</script>
+<!-- MODAL CARTA DE FINALIZACIÓN (v27) -->
+<div class="modal-backdrop" id="modal-finalizacion">
+  <div class="modal" style="max-width:640px">
+    <div class="modal-header">
+      <div class="modal-title-text"><i class="ti ti-file-certificate" style="margin-right:6px;font-size:16px;vertical-align:-2px"></i>Carta de finalización</div>
+      <button class="btn" onclick="closeFinalizacion()" style="padding:4px 8px;border:none"><i class="ti ti-x" style="font-size:18px"></i></button>
+    </div>
+    <div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 14px;margin-bottom:14px;">
+      <div style="font-size:10px;color:var(--text-3);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;font-weight:600;">Asegurado</div>
+      <div id="fin-nombre" style="font-size:14px;font-weight:600;color:var(--navy);">—</div>
+      <div id="fin-sub" style="font-size:12px;color:var(--text-3);margin-top:2px;">—</div>
+    </div>
+    <div id="fin-avisos"></div>
+    <div id="fin-resumen" style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:4px 14px;margin-bottom:14px;font-size:13px;color:var(--navy)">Calculando…</div>
+    <div class="form-grid">
+      <div class="form-group"><label>Para</label><input type="email" id="fin-to" placeholder="correo@cliente.cl"/></div>
+      <div class="form-group"><label>CC <span style="text-transform:none;font-weight:400">(opcional)</span></label><input type="email" id="fin-cc" placeholder="copia@email.cl"/></div>
+      <div class="form-group full"><label>Asunto</label><input type="text" id="fin-asunto"/></div>
+      <div class="form-group full"><label>Mensaje</label><textarea id="fin-cuerpo" style="min-height:230px;resize:vertical;font-family:inherit;font-size:13px;line-height:1.55"></textarea></div>
+      <div class="form-group full"><label>Adjunto</label><div id="fin-adjunto"></div></div>
+    </div>
+    <div id="fin-status" style="display:none;margin-top:14px;padding:10px 14px;border-radius:var(--radius-sm);font-size:13px;"></div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="closeFinalizacion()">Cancelar</button>
+      <button type="button" class="btn" id="fin-gen-btn" onclick="finGenerar()" disabled><i class="ti ti-file-type-pdf"></i> Generar PDF</button>
+      <button type="button" class="btn btn-primary" id="fin-send-btn" onclick="finEnviar()" disabled><i class="ti ti-send"></i> Enviar correo</button>
+    </div>
+  </div>
+</div>
+<script>
+// ── CARTA DE FINALIZACIÓN (v27) ──────────────────────────────────────────────
+// Los montos los calcula el backend (getFinalizacion) con los datos GUARDADOS
+// del caso: UF del día de la fecha de liquidación (o de hoy si no hay).
+// No cambia el estado del caso.
+let finCaseId = null, finDatos = null, finPdf = null, finBusy = false, finReq = 0;
+
+// Campos de Liquidación con cambios sin guardar (si se abre desde el modal del caso).
+function finCambiosSinGuardar(c) {
+  const bd = document.getElementById('modal-backdrop');
+  if (!bd || !bd.classList.contains('open') || String(editingId) !== String(c.id)) return [];
+  const v = id => (document.getElementById(id)?.value || '').trim();
+  const out = [];
+  const baseGuardada = c.montoBase === 'UF' && numCL(c.montoUF) > 0 ? 'UF' : 'CLP';
+  const baseForm = (typeof montoBaseActual !== 'undefined' && montoBaseActual === 'UF' && numCL(v('f-montoUF')) > 0) ? 'UF' : 'CLP';
+  if (baseForm !== baseGuardada) out.push('Monto');
+  else if (baseForm === 'UF') { if (Math.abs(numCL(v('f-montoUF')) - numCL(c.montoUF)) > 0.005) out.push('Monto (UF)'); }
+  else if (Math.round(numCL(v('f-monto'))) !== Math.round(numCL(c.monto))) out.push('Monto');
+  if (Math.abs(normPct(v('f-porcentaje')) - normPct(c.porcentaje)) > 1e-6) out.push('% CR');
+  if (v('f-fechaLiquidacion') !== toDateInput(c.fechaLiquidacion)) out.push('Fecha de liquidación');
+  return out;
+}
+
+function finAviso(tipo, icono, html) {
+  const col = tipo === 'error' ? ['var(--red-bg)', 'var(--red)'] : ['var(--amber-bg)', 'var(--amber)'];
+  return `<div style="display:flex;gap:9px;align-items:flex-start;background:${col[0]};color:${col[1]};border:1px solid ${col[1]};border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px;line-height:1.5"><i class="ti ${icono}" style="font-size:16px;margin-top:1px"></i><div>${html}</div></div>`;
+}
+
+function finCuerpo(c, d) {
+  const t = d.texto, tr = d.transferencia;
+  const sin = String(c.nrosin || '').trim();
+  return `${emailSaludo(c)}
+
+Junto con saludar, nos complace informarle que el proceso de liquidación de su siniestro${sin ? ` N° ${sin}` : ''} ha concluido exitosamente, con una indemnización a su favor de ${t.montoUF} (${t.montoCLP}).
+
+Agradecemos sinceramente la confianza depositada en CR Consulting SpA durante todo el proceso.
+
+Adjuntamos la carta de cierre con el detalle de la liquidación y de los honorarios de asesoría, que corresponden al ${t.porcentaje} del monto indemnizado: ${t.asesoriaCLP}. Según lo establecido en el contrato, el pago debe realizarse dentro de un plazo de ${d.plazo}, mediante transferencia a:
+
+${tr.titular}
+RUT ${tr.rut}
+${tr.banco} – ${tr.tipoCuenta} N° ${tr.numero}
+${tr.correo}
+
+Le agradeceremos enviar el comprobante de transferencia a ${tr.correo}.
+
+Quedo atento a cualquier consulta.
+
+Se despide atentamente,
+
+Camilo Llao
+CR Consulting SPA`;
+}
+
+function finRenderResumen(d) {
+  const t = d.texto;
+  const fila = (k, v, extra) => `<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border)"><span style="color:var(--text-3)">${k}</span><span style="text-align:right;font-weight:600">${v}${extra ? `<div style="font-weight:400;font-size:11.5px;color:var(--text-3)">${extra}</div>` : ''}</span></div>`;
+  const base = d.base === 'UF' ? 'monto en UF × UF del día' : 'monto en CLP ÷ UF del día';
+  document.getElementById('fin-resumen').innerHTML =
+    fila('Fecha de liquidación', escapeHtml(t.fechaLiquidacion)) +
+    fila('UF aplicada', escapeHtml(t.ufValor), 'UF al ' + escapeHtml(t.ufFecha)) +
+    fila('Monto indemnizado', escapeHtml(t.montoUF) + ' — ' + escapeHtml(t.montoCLP), escapeHtml(base)) +
+    fila('Honorarios de asesoría (' + escapeHtml(t.porcentaje) + ')', escapeHtml(t.asesoriaCLP), escapeHtml(t.asesoriaUF)) +
+    `<div style="padding:8px 0;font-size:12px;color:var(--text-3)">Plazo de pago: ${escapeHtml(d.plazo)}.</div>`;
+}
+
+function finRenderAdjunto() {
+  const c = cases.find(x => String(x.id) === String(finCaseId)) || {};
+  const nombre = finPdf ? finPdf.name : `Finalizacion - ${c.nombre || ''} - ${c.rut || ''}.pdf`;
+  const der = finPdf
+    ? `<a href="${escapeHtml(finPdf.url)}" target="_blank" rel="noopener" style="color:var(--teal);font-weight:600;text-decoration:none"><i class="ti ti-external-link"></i> Ver PDF</a>`
+    : `<span style="color:var(--text-3);font-size:11.5px">se genera al enviar</span>`;
+  document.getElementById('fin-adjunto').innerHTML =
+    `<div style="display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 12px;font-size:12.5px;color:var(--navy)">
+      <span style="background:#fdecea;color:#c0392b;font-size:9.5px;font-weight:800;border-radius:4px;padding:3px 5px">PDF</span>
+      <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(nombre)}</span>${der}</div>`;
+}
+
+function finBotones(habilitar) {
+  document.getElementById('fin-gen-btn').disabled  = !habilitar;
+  document.getElementById('fin-send-btn').disabled = !habilitar;
+  document.getElementById('fin-gen-btn').innerHTML = finPdf
+    ? '<i class="ti ti-refresh"></i> Volver a generar' : '<i class="ti ti-file-type-pdf"></i> Generar PDF';
+  document.getElementById('fin-send-btn').innerHTML = '<i class="ti ti-send"></i> Enviar correo';
+}
+
+async function openFinalizacion(id) {
+  const c = cases.find(x => String(x.id) === String(id));
+  if (!c) return;
+  finCaseId = String(id); finDatos = null; finPdf = null; finBusy = false;
+  const req = ++finReq;
+  document.getElementById('fin-nombre').textContent = c.nombre || '—';
+  document.getElementById('fin-sub').textContent = [c.rut, c.nrosin ? 'Siniestro N° ' + c.nrosin : ''].filter(Boolean).join('  ·  ') || '—';
+  document.getElementById('fin-to').value = c.email || '';
+  document.getElementById('fin-cc').value = '';
+  document.getElementById('fin-asunto').value = '';
+  document.getElementById('fin-cuerpo').value = '';
+  document.getElementById('fin-resumen').textContent = 'Calculando montos con la UF del día de liquidación…';
+  document.getElementById('fin-avisos').innerHTML = '';
+  const st = document.getElementById('fin-status'); st.style.display = 'none'; st.textContent = '';
+  finRenderAdjunto();
+  finBotones(false);
+  document.getElementById('modal-finalizacion').classList.add('open');
+
+  const sinGuardar = finCambiosSinGuardar(c);
+  if (sinGuardar.length) {
+    document.getElementById('fin-avisos').innerHTML = finAviso('error', 'ti-device-floppy',
+      `<b>Hay cambios sin guardar</b> en: ${sinGuardar.join(', ')}. La carta usa los datos guardados del caso. Cierra esta ventana, aprieta <b>Guardar</b> y vuelve a abrirla.`);
+  }
+
+  let d;
+  try {
+    d = await jsonpFetch(SHEETS_URL + '?action=getFinalizacion&id=' + encodeURIComponent(finCaseId), 'cr_fin');
+  } catch (e) {
+    d = { ok: false, error: 'No se pudo conectar con el servidor' };
+  }
+  if (req !== finReq) return;                       // se abrió otro caso mientras tanto
+  if (!d || !d.ok) {
+    document.getElementById('fin-resumen').innerHTML = '';
+    showFinStatus((d && d.error) || 'Respuesta inválida del servidor', 'error');
+    return;
+  }
+  finDatos = d;
+  finRenderResumen(d);
+  if (d.sinFechaLiquidacion) {
+    document.getElementById('fin-avisos').innerHTML += finAviso('warn', 'ti-calendar-exclamation',
+      `El caso <b>no tiene fecha de liquidación</b>: se usa la UF de hoy (${escapeHtml(d.texto.ufFecha)}).`);
+  }
+  document.getElementById('fin-asunto').value = `Cierre exitoso de su siniestro${c.nrosin ? ' N° ' + c.nrosin : ''} – CR Consulting`;
+  document.getElementById('fin-cuerpo').value = finCuerpo(c, d);
+  finBotones(!sinGuardar.length);
+}
+
+function closeFinalizacion() {
+  if (finBusy) return;            // no se cierra a mitad de un envío
+  document.getElementById('modal-finalizacion').classList.remove('open');
+  finCaseId = null; finReq++;
+}
+
+// Genera Doc + PDF en la carpeta del asegurado. Devuelve true si quedó listo.
+async function finGenerarPdf_() {
+  const res = await postJson(SHEETS_URL, { action: 'generateFinalizacion', id: finCaseId });
+  if (!res || !res.ok) throw new Error((res && res.error) || 'Respuesta inválida del servidor');
+  finPdf = { id: res.pdfId, url: res.pdfUrl, name: res.fileName };
+  if (res.datos && res.datos.ok) { finDatos = res.datos; finRenderResumen(res.datos); }
+  finRenderAdjunto();
+}
+
+async function finGenerar() {
+  if (finBusy || !finDatos) return;
+  finBusy = true; finBotones(false);
+  document.getElementById('fin-gen-btn').innerHTML = '<i class="ti ti-loader"></i> Generando…';
+  showFinStatus('Generando la carta y guardándola en Drive…', 'loading');
+  try {
+    await finGenerarPdf_();
+    showFinStatus('✓ PDF generado y guardado en la carpeta del asegurado. Revísalo con "Ver PDF" y luego envía el correo.', 'success');
+  } catch (err) {
+    showFinStatus(err && err.sinConfirmar
+      ? 'Se envió la solicitud, pero no se pudo confirmar. Revisa la carpeta del caso en Drive antes de reintentar.'
+      : 'Error al generar la carta: ' + (err && err.message || 'desconocido'), 'error');
+  }
+  finBusy = false; finBotones(true);
+}
+
+async function finEnviar() {
+  if (finBusy || !finDatos) return;
+  const to      = document.getElementById('fin-to').value.trim();
+  const cc      = document.getElementById('fin-cc').value.trim();
+  const subject = document.getElementById('fin-asunto').value.trim();
+  const body    = document.getElementById('fin-cuerpo').value.trim();
+  if (!to)      return showFinStatus('Ingresa el correo del destinatario.', 'error');
+  if (!subject) return showFinStatus('Ingresa el asunto del correo.', 'error');
+  if (!body)    return showFinStatus('Escribe el mensaje antes de enviar.', 'error');
+  if (!confirm(finPdf
+      ? `Se enviará el correo a ${to} con la carta de finalización adjunta.\n\n¿Confirmar envío?`
+      : `Se generará la carta de finalización (PDF) y se enviará el correo a ${to} con la carta adjunta.\n\n¿Confirmar?`)) return;
+
+  finBusy = true; finBotones(false);
+  const btn = document.getElementById('fin-send-btn');
+  try {
+    if (!finPdf) {
+      btn.innerHTML = '<i class="ti ti-loader"></i> Generando PDF…';
+      showFinStatus('Generando la carta y guardándola en Drive…', 'loading');
+      await finGenerarPdf_();
+    }
+    btn.innerHTML = '<i class="ti ti-loader"></i> Enviando…';
+    showFinStatus('Enviando correo…', 'loading');
+    const res = await postJson(SHEETS_URL, {
+      action: 'sendEmail', id: finCaseId, to, cc, subject, body,
+      attachFinalizacion: true, finalizacionPdfId: finPdf.id
+    });
+    if (!res || !res.ok) throw new Error((res && res.error) || 'Respuesta inválida del servidor');
+    showFinStatus('✓ Correo enviado con la carta de finalización adjunta.', 'success');
+    btn.innerHTML = '<i class="ti ti-check"></i> Enviado';
+    finBusy = false;
+    setTimeout(() => closeFinalizacion(), 1800);
+    return;
+  } catch (err) {
+    showFinStatus(err && err.sinConfirmar
+      ? 'Se envió la solicitud, pero no se pudo confirmar. Revisa tu bandeja de Enviados y la carpeta del caso antes de reintentar (para no duplicar).'
+      : 'Error: ' + (err && err.message || 'desconocido'), 'error');
+  }
+  finBusy = false; finBotones(true);
+}
+
+function showFinStatus(msg, type) {
+  const el = document.getElementById('fin-status');
   el.style.display = 'block';
   el.textContent   = msg;
   el.style.background = type==='success' ? 'var(--green-bg)' : type==='error' ? 'var(--red-bg)' : 'var(--blue-bg)';
